@@ -1,0 +1,55 @@
+name: UI tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"   # weekly, runs smoke and regression
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "JUnit tag expression, for example: smoke | regression"
+        default: "smoke"
+
+concurrency:
+  group: pw-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Playwright (Chromium headless)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TEST_TAGS: ${{ github.event_name == 'schedule' && 'smoke | regression' || github.event.inputs.tags || 'smoke' }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Install Chromium
+        run: >
+          mvn -B -ntp -Daether.connector.http.retryHandler.count=5 -q
+          exec:java -Dexec.args="install --with-deps chromium"
+
+      - name: Run tests
+        run: >
+          mvn -B -ntp -Daether.connector.http.retryHandler.count=5
+          test "-Dgroups=${TEST_TAGS}"
+
+      - name: Upload failure artifacts
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: test-results
+          path: |
+            target/surefire-reports/
+            target/playwright-artifacts/
+          if-no-files-found: ignore
+          retention-days: 14
